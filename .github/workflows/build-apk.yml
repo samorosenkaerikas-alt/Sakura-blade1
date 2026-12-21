@@ -26,6 +26,57 @@ jobs:
       - name: Build web app
         run: npm run build
 
+      - name: Patch WebView viewport and layout
+        run: |
+          node -e '
+          const fs = require("fs");
+          const p = "dist/index.html";
+          if (!fs.existsSync(p)) process.exit(0);
+          let html = fs.readFileSync(p, "utf8");
+          const meta = `<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />`;
+          if (/<meta[^>]*name=["'\'']viewport["'\''][^>]*>/i.test(html)) {
+            html = html.replace(/<meta[^>]*name=["'\'']viewport["'\''][^>]*>/i, meta);
+          } else {
+            html = html.replace(/<head([^>]*)>/i, `<head$1>\n  ${meta}`);
+          }
+          const style = `<style id="cap-hud-fix">
+            html, body, #root {
+              width: 100vw;
+              height: 100dvh;
+              margin: 0;
+              padding: 0;
+              overflow: hidden;
+              position: fixed;
+              inset: 0;
+              touch-action: none;
+              -webkit-user-select: none;
+              user-select: none;
+            }
+            #root > * {
+              position: relative;
+              width: 100%;
+              height: 100%;
+            }
+            canvas {
+              display: block;
+              width: 100% !important;
+              height: 100% !important;
+              position: fixed !important;
+              inset: 0 !important;
+              z-index: 0 !important;
+            }
+            #root > div:not(:has(canvas)):last-child,
+            [class*="hud" i], [class*="overlay" i], [class*="controls" i], [class*="touch" i] {
+              z-index: 30;
+              pointer-events: auto;
+            }
+          </style>`;
+          if (!html.includes("cap-hud-fix")) {
+            html = html.replace(/<\/head>/i, `${style}\n</head>`);
+          }
+          fs.writeFileSync(p, html, "utf8");
+          '
+
       - name: Setup Capacitor Android
         run: |
           npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
@@ -41,6 +92,51 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+      - name: Configure landscape and immersive fullscreen
+        run: |
+          sed -i 's/android:screenOrientation="[^"]*"//g' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<activity /<activity android:screenOrientation="sensorLandscape" /' android/app/src/main/AndroidManifest.xml
+          MAIN_JAVA=$(find android/app/src -name "MainActivity.java" -o -name "MainActivity.kt" | head -n 1)
+          if [ -n "$MAIN_JAVA" ]; then
+            if [[ "$MAIN_JAVA" == *.java ]]; then
+              cat << 'EOF' > "$MAIN_JAVA"
+              package com.example.sakurablade;
+
+              import android.os.Bundle;
+              import android.view.View;
+              import android.view.WindowManager;
+              import com.getcapacitor.BridgeActivity;
+
+              public class MainActivity extends BridgeActivity {
+                @Override
+                public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  hideSystemUI();
+                }
+
+                @Override
+                public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) hideSystemUI();
+                }
+
+                private void hideSystemUI() {
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  View decorView = getWindow().getDecorView();
+                  decorView.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                  );
+                }
+              }
+              EOF
+            fi
+          fi
 
       - name: Build debug APK
         run: |
