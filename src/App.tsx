@@ -404,4 +404,5 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-full h-[100dvh] overflow-
+    <div className="relative w-full h-[100dvh] overflow-hidden bg-[#1b1a2e]">
+
