@@ -77,6 +77,17 @@ const INITIAL_HUD: HudSnapshot = {
   webglError: null,
 };
 
+function detectCapacitorNative(): boolean {
+  if (typeof window === 'undefined') return false;
+  const cap = (window as unknown as {
+    Capacitor?: { isNativePlatform?: () => boolean; getPlatform?: () => string };
+  }).Capacitor;
+  if (typeof cap?.isNativePlatform === 'function' && cap.isNativePlatform()) {
+    return true;
+  }
+  return cap?.getPlatform?.() === 'android' || cap?.getPlatform?.() === 'ios';
+}
+
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<SakuraBladeEngine | null>(null);
@@ -95,7 +106,11 @@ export default function App() {
 
   const [touchEnabled, setTouchEnabled] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
-    return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768;
+    return (
+      detectCapacitorNative() ||
+      window.matchMedia('(pointer: coarse)').matches ||
+      window.innerWidth < 1024
+    );
   });
 
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => {
@@ -107,14 +122,10 @@ export default function App() {
     if (!document.fullscreenElement) {
       const el = document.documentElement;
       if (el.requestFullscreen) {
-        void el.requestFullscreen().catch(() => {
-          // Ignore iframe/browser permission rejection cleanly
-        });
+        void el.requestFullscreen().catch(() => {});
       }
     } else if (document.exitFullscreen) {
-      void document.exitFullscreen().catch(() => {
-        // Ignore exit error
-      });
+      void document.exitFullscreen().catch(() => {});
     }
   }, []);
 
@@ -132,6 +143,22 @@ export default function App() {
       window.removeEventListener('keydown', onKey);
     };
   }, [toggleFullscreen]);
+
+  // Atrakiname garsą pirmu bet kokiu paspaudimu WebView / naršyklėje
+  useEffect(() => {
+    const unlock = () => {
+      engineRef.current?.unlockAudio();
+      if (detectCapacitorNative()) {
+        setTouchEnabled(true);
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+    };
+  }, []);
 
   const commitSave = useCallback((updater: (prev: SaveData) => SaveData) => {
     setSave((prev) => {
@@ -377,181 +404,4 @@ export default function App() {
   };
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#1b1a2e]">
-      {/* Isolated Three.js WebGL canvas mount */}
-      <div ref={mountRef} className="fixed inset-0 w-full h-full z-0" />
-
-      {/* Graceful WebGL fallback error notice */}
-      {hud.webglError && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-[#161426]/95 text-center">
-          <div className="max-w-md rounded-2xl border border-white/15 bg-[#221e33] p-6 space-y-4">
-            <h2 className="font-display text-2xl font-bold text-white">3D vaizdas sustojo</h2>
-            <p className="text-sm text-[#cbd5e1]">{hud.webglError}</p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="px-5 py-2.5 rounded-xl bg-[#e11d48] text-white font-semibold cursor-pointer"
-            >
-              Atnaujinti puslapį
-            </button>
-          </div>
-        </div>
-      )}
-
-      {phase === 'title' && (
-        <TitleView
-          save={save}
-          isFullscreen={isFullscreen}
-          onStartOpenWorld={() => engineRef.current?.startOpenWorld()}
-          onStart={(w) => engineRef.current?.startNewGame(w ?? save.checkpointWave)}
-          onOpenUpgrades={() => handleOpenUpgrades(false)}
-          onOpenInventory={() => engineRef.current?.openInventory()}
-          onOpenShop={() => engineRef.current?.openShop()}
-          onToggleMusic={handleToggleMusic}
-          onCycleMusicTheme={handleCycleMusicTheme}
-          onToggleSfx={handleToggleSfx}
-          onToggleFullscreen={toggleFullscreen}
-        />
-      )}
-
-      {phase === 'playing' && (
-        <>
-          <CombatHUD
-            hud={hud}
-            save={save}
-            showTouchToggle={true}
-            touchEnabled={touchEnabled}
-            isFullscreen={isFullscreen}
-            onPause={() => engineRef.current?.togglePause()}
-            onOpenInventory={() => engineRef.current?.openInventory()}
-            onOpenShop={() => engineRef.current?.openShop()}
-            onUseElixir={() => engineRef.current?.useElixir()}
-            onToggleMusic={handleToggleMusic}
-            onCycleMusicTheme={handleCycleMusicTheme}
-            onToggleSfx={handleToggleSfx}
-            onToggleTouch={() => setTouchEnabled((v) => !v)}
-            onToggleFullscreen={toggleFullscreen}
-            onSkill1={() => engineRef.current?.triggerAttack()}
-            onSkill2={() => engineRef.current?.triggerSkill2()}
-            onSkill3={() => engineRef.current?.triggerSkill3()}
-            onSkill4={() => engineRef.current?.triggerSkill4()}
-            onSkill5={() => engineRef.current?.triggerSkill5()}
-            onInteractStation={() => engineRef.current?.interactNearbyStation()}
-            onExitTower={() => engineRef.current?.startOpenWorld()}
-          />
-          {touchEnabled && (
-            <TouchControls
-              skill2Ready={hud.skill2CooldownRatio <= 0.01 && hud.spirit >= hud.skill2Cost}
-              skill2CooldownRatio={hud.skill2CooldownRatio}
-              skill3Ready={hud.skill3CooldownRatio <= 0.01 && hud.spirit >= hud.skill3Cost}
-              skill3CooldownRatio={hud.skill3CooldownRatio}
-              skill4Ready={hud.skill4CooldownRatio <= 0.01 && hud.spirit >= hud.skill4Cost}
-              skill4CooldownRatio={hud.skill4CooldownRatio}
-              skill5Ready={hud.skill5CooldownRatio <= 0.01 && hud.spirit >= hud.skill5Cost}
-              skill5CooldownRatio={hud.skill5CooldownRatio}
-              dashCooldownRatio={hud.dashCooldownRatio}
-              elixirCount={hud.elixirCount}
-              onMove={(x, y) => engineRef.current?.setTouchMove(x, y)}
-              onAttack={() => engineRef.current?.triggerAttack()}
-              onSkill2={() => engineRef.current?.triggerSkill2()}
-              onSkill3={() => engineRef.current?.triggerSkill3()}
-              onSkill4={() => engineRef.current?.triggerSkill4()}
-              onSkill5={() => engineRef.current?.triggerSkill5()}
-              onUseElixir={() => engineRef.current?.useElixir()}
-              onDash={() => engineRef.current?.triggerDash()}
-              onJump={() => engineRef.current?.triggerJump()}
-            />
-          )}
-        </>
-      )}
-
-      {phase === 'waveClear' && (
-        <WaveClearModal
-          hud={hud}
-          save={save}
-          onOpenUpgrades={() => handleOpenUpgrades(true)}
-          onOpenInventory={() => engineRef.current?.openInventory()}
-          onOpenShop={() => engineRef.current?.openShop()}
-          onExitTower={() => engineRef.current?.startOpenWorld()}
-          onNextWave={() => engineRef.current?.startNextWave()}
-        />
-      )}
-
-      {phase === 'upgrades' && (
-        <UpgradeShrine
-          save={save}
-          isBetweenWaves={openedFromWaveClear}
-          onBuyUpgrade={handleBuyUpgrade}
-          onSelectBlade={handleSelectBlade}
-          onClose={() => engineRef.current?.closeUpgrades()}
-          onContinueWave={() => engineRef.current?.startNextWave()}
-        />
-      )}
-
-      {phase === 'inventory' && (
-        <InventoryModal
-          save={save}
-          currentHp={hud.hp}
-          maxHp={hud.maxHp}
-          onEquipSlot={handleEquipSlot}
-          onEquipBest={handleEquipBest}
-          onUseElixir={(id) => engineRef.current?.useElixir(id)}
-          onSellItem={handleSellItem}
-          onSellCommon={handleSellCommon}
-          onOpenShop={() => engineRef.current?.openShop()}
-          onOpenUpgrades={() => handleOpenUpgrades(openedFromWaveClear)}
-          onClose={() => engineRef.current?.closeInventory()}
-        />
-      )}
-
-      {phase === 'shop' && (
-        <ShopModal
-          save={save}
-          listings={shopStock}
-          refreshCost={SHOP_REFRESH_COST}
-          onBuy={handleBuyShopItem}
-          onRefresh={handleRefreshShop}
-          onSellItem={handleSellItem}
-          onSellCommon={handleSellCommon}
-          onOpenInventory={() => engineRef.current?.openInventory()}
-          onClose={() => engineRef.current?.closeShop()}
-        />
-      )}
-
-      {phase === 'paused' && (
-        <PauseModal
-          isTower={hud.mode === 'tower'}
-          onResume={() => engineRef.current?.togglePause()}
-          onOpenInventory={() => engineRef.current?.openInventory()}
-          onOpenShop={() => engineRef.current?.openShop()}
-          onExitTower={() => engineRef.current?.startOpenWorld()}
-          onRestart={() => engineRef.current?.restartCurrentMode()}
-          onTitle={() => engineRef.current?.returnToTitle()}
-        />
-      )}
-
-      {phase === 'gameOver' && (
-        <GameOverModal
-          hud={hud}
-          save={save}
-          onRestartCheckpoint={() => engineRef.current?.restartCurrentMode()}
-          onRestartFresh={() => engineRef.current?.startNewGame(1)}
-          onExitTower={() => engineRef.current?.startOpenWorld()}
-          onOpenUpgrades={() => handleOpenUpgrades(false)}
-          onTitle={() => engineRef.current?.returnToTitle()}
-        />
-      )}
-
-      {phase === 'victory' && (
-        <VictoryModal
-          hud={hud}
-          save={save}
-          onReplayFinal={() => engineRef.current?.startNewGame(50)}
-          onRestartFresh={() => engineRef.current?.startNewGame(1)}
-          onExitTower={() => engineRef.current?.startOpenWorld()}
-          onTitle={() => engineRef.current?.returnToTitle()}
-        />
-      )}
-    </div>
-  );
-}
+    <div className="relative w-full h-[100dvh] overflow-
