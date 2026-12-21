@@ -1,3 +1,31 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web app
+        run: npm run build
+
       - name: Patch WebView viewport and layout
         run: |
           node -e '
@@ -22,3 +50,67 @@
           }
           fs.writeFileSync(p, html, "utf8");
           '
+
+      - name: Setup Capacitor Android
+        run: |
+          npm install --no-save --legacy-peer-deps @capacitor/core @capacitor/cli @capacitor/android
+          rm -f capacitor.config.ts
+          node -e 'require("fs").writeFileSync("capacitor.config.json", JSON.stringify({ appId: "com.example.sakurablade", appName: "Sakura Blade", webDir: "dist" }, null, 2));'
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure landscape and immersive fullscreen
+        run: |
+          sed -i 's/android:screenOrientation="[^"]*"//g' android/app/src/main/AndroidManifest.xml
+          sed -i 's/<activity /<activity android:screenOrientation="sensorLandscape" /' android/app/src/main/AndroidManifest.xml
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          function findMain(dir) {
+            if (!fs.existsSync(dir)) return null;
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                const found = findMain(full);
+                if (found) return found;
+              } else if (entry.name === "MainActivity.java") {
+                return full;
+              }
+            }
+            return null;
+          }
+          const mainJava = findMain("android/app/src");
+          if (mainJava) {
+            const code = [
+              "package com.example.sakurablade;",
+              "import android.os.Bundle;",
+              "import android.view.View;",
+              "import android.view.WindowManager;",
+              "import com.getcapacitor.BridgeActivity;",
+              "public class MainActivity extends BridgeActivity {",
+              "  @Override public void onCreate(Bundle savedInstanceState) { super.onCreate(savedInstanceState); hideSystemUI(); }",
+              "  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) hideSystemUI(); }",
+              "  private void hideSystemUI() {",
+              "    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);",
+              "    View decorView = getWindow().getDecorView();",
+              "    decorView.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN);",
+              "  }",
+              "}"
+            ].join("\n");
+            fs.writeFileSync(mainJava, code, "utf8");
+          }
+          '
+
+      - name: Build debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: sakura-blade-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
